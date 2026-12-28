@@ -1,0 +1,825 @@
+﻿<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Panel Operator Absensi PT. Palma Pertiwi Makmur</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+</head>
+<body class="bg-gray-100 font-sans">
+
+    <div class="max-w-md mx-auto min-h-screen bg-white shadow-lg flex flex-col">
+        
+        <!-- Header dengan Logo -->
+        <header class="bg-blue-600 text-white p-3 text-center flex items-center justify-center space-x-3 shadow-md">
+            <img src="logo.png" alt="Logo PT PPM" class="w-12 h-12 object-contain bg-white rounded p-1 shadow" onerror="this.style.display='none'">
+            <div class="text-left">
+                <h1 class="text-base font-bold leading-tight">PT. Palma Pertiwi Makmur</h1>
+                <p class="text-[11px] text-blue-100">Sistem Absensi Barcode Publik (IndexedDB)</p>
+            </div>
+        </header>
+
+        <!-- Konten Utama -->
+        <main class="p-4 flex-1">
+            <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-center mb-3">
+                <p class="text-xs text-blue-800">Waktu Server Lokal:</p>
+                <div id="live-clock" class="text-lg font-bold text-blue-900">00:00:00</div>
+            </div>
+
+            <!-- Status Perangkat Banner -->
+            <div id="device-alert" class="mb-3 p-2 rounded text-xs font-semibold text-center hidden"></div>
+
+            <!-- Tombol Navigasi Menu -->
+            <div class="grid grid-cols-4 gap-1 mb-3">
+                <button onclick="gantiTab('scan')" id="btn-scan" class="py-2 bg-blue-600 text-white rounded-lg text-[11px] font-medium shadow">Scan Absen</button>
+                <button onclick="validasiAkses('karyawan')" id="btn-karyawan" class="py-2 bg-gray-200 text-gray-700 rounded-lg text-[11px] font-medium">🔒 Karyawan</button>
+                <button onclick="validasiAkses('absen')" id="btn-absen" class="py-2 bg-gray-200 text-gray-700 rounded-lg text-[11px] font-medium">🔒 Rekap Absen</button>
+                <button onclick="validasiAkses('device')" id="btn-device" class="py-2 bg-gray-200 text-gray-700 rounded-lg text-[11px] font-medium">🔒 Perangkat</button>
+            </div>
+
+            <!-- Tab 1: Scanner Absensi -->
+            <div id="tab-scan">
+                <div class="bg-white p-2 rounded-t border border-b-0 text-center text-xs text-blue-600 font-bold">
+                    📱 Silakan arahkan Barcode/QR ID Card ke kamera
+                </div>
+                <div id="scanner-wrapper" class="border-2 border-dashed border-gray-300 rounded-b-lg p-2 text-center bg-gray-50">
+                    <div id="reader" class="w-full"></div>
+                    <div id="scan-result" class="mt-2 p-2 rounded text-sm bg-white border font-medium text-gray-700">
+                        Memeriksa status perangkat...
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 2: Data Karyawan & Generator QR -->
+            <div id="tab-karyawan" class="hidden space-y-4">
+                <div class="bg-gray-50 p-3 rounded border">
+                    <h2 class="font-bold text-gray-700 mb-2 text-sm">Daftar Karyawan Baru & Foto</h2>
+                    <input type="text" id="input-nik" placeholder="Masukkan NIK" class="w-full p-1.5 text-sm border rounded mb-2">
+                    <input type="text" id="input-id" placeholder="ID Karyawan (cth: 26TKS017)" class="w-full p-1.5 text-sm border rounded mb-2">
+                    <input type="text" id="input-nama" placeholder="Nama Lengkap & Gelar" class="w-full p-1.5 text-sm border rounded mb-2">
+                    
+                    <label class="block text-xs font-semibold text-gray-600 mb-1">Upload Pas Foto Karyawan:</label>
+                    <input type="file" id="input-foto" accept="image/*" class="w-full text-xs text-gray-500 mb-3 file:mr-2 file:py-1 file:px-3 file:rounded file:border-0 file:text-xs file:font-semibold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+
+                    <button onclick="tambahDanGenerate()" class="w-full bg-green-600 text-white py-1.5 rounded text-sm font-semibold">Simpan & Buat ID Card</button>
+                </div>
+
+                <!-- Area Preview & Download ID Card -->
+                <div id="container-qrcode" class="bg-white p-3 rounded border text-center hidden">
+                    <h3 class="font-bold text-gray-700 text-sm mb-1">Pratinjau ID Card Karyawan</h3>
+                    
+                    <div id="id-card-preview" class="p-3 bg-white border-2 border-blue-600 rounded-xl inline-block my-2 w-60 text-center shadow-md">
+                        <p class="text-[11px] font-bold text-blue-900 tracking-wider">PT. PALMA PERTIWI MAKMUR</p>
+                        <hr class="my-1 border-blue-200">
+                        
+                        <div class="my-2 flex justify-center">
+                            <img id="preview-foto" src="" alt="Foto" class="w-20 h-24 object-cover rounded border border-gray-300 shadow-inner bg-gray-100" style="display:none;">
+                            <div id="preview-no-foto" class="w-20 h-24 rounded border border-gray-300 bg-gray-50 flex items-center justify-center text-[10px] text-gray-400">
+                                Pas Foto
+                            </div>
+                        </div>
+
+                        <h4 id="preview-nama" class="font-bold text-xs text-gray-900 mt-1 leading-snug"></h4>
+                        <p id="preview-id" class="text-[11px] font-semibold text-blue-700"></p>
+                        <p id="preview-nik" class="text-[10px] text-gray-500 mb-2"></p>
+
+                        <div id="qrcode" class="flex justify-center my-1 scale-90"></div>
+                    </div>
+
+                    <div class="mt-2">
+                        <button onclick="downloadIDCardPNG()" class="bg-blue-600 text-white px-4 py-1.5 rounded text-xs font-semibold shadow hover:bg-blue-700">📥 Download Sebagai Gambar PNG</button>
+                    </div>
+                </div>
+
+                <div class="bg-white p-3 rounded border">
+                    <h2 class="font-bold text-gray-700 mb-1 text-sm">Database Karyawan Terdaftar</h2>
+                    <input type="text" id="search-karyawan" oninput="pageKaryawan=1; muatDaftarKaryawan();" placeholder="🔍 Cari berdasarkan NIK, ID, atau Nama..." class="w-full p-1.5 text-xs border rounded mb-2 bg-gray-50">
+                    
+                    <div id="list-db-karyawan" class="text-xs text-gray-600 space-y-2 min-h-[120px]">
+                        Memuat data karyawan...
+                    </div>
+
+                    <div class="flex justify-between items-center mt-3 pt-2 border-t text-xs">
+                        <button onclick="gantiHalamanKaryawan(-1)" id="btn-prev-karyawan" class="px-3 py-1 bg-gray-200 rounded font-semibold text-gray-700 hover:bg-gray-300">⬅️ Prev</button>
+                        <span id="page-info-karyawan" class="text-gray-500">Hal 1 dari 1</span>
+                        <button onclick="gantiHalamanKaryawan(1)" id="btn-next-karyawan" class="px-3 py-1 bg-gray-200 rounded font-semibold text-gray-700 hover:bg-gray-300">Next ➡️</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 3: Rekap Absensi & Export ke Bendahara -->
+            <div id="tab-absen" class="hidden space-y-3">
+                <div class="bg-white p-3 rounded border">
+                    <div class="flex justify-between items-center mb-2">
+                        <h2 class="font-bold text-gray-700 text-sm">Laporan Master untuk Bendahara</h2>
+                        <button onclick="exportKeExcelRapi()" class="bg-emerald-600 text-white px-3 py-1 rounded text-xs font-semibold shadow hover:bg-emerald-700">📥 Download Master Excel (.xlsx)</button>
+                    </div>
+                    <p class="text-[11px] text-gray-500 mb-2">Mengunduh laporan rekap harian per karyawan secara otomatis dan terstruktur.</p>
+                    
+                    <input type="text" id="search-absen" oninput="pageAbsen=1; muatRiwayat();" placeholder="🔍 Cari riwayat berdasarkan NIK, ID, atau Nama..." class="w-full p-1.5 text-xs border rounded mb-2 bg-gray-50">
+
+                    <div id="list-riwayat" class="text-xs text-gray-600 space-y-1 min-h-[150px]">
+                        Memuat riwayat absensi...
+                    </div>
+
+                    <div class="flex justify-between items-center mt-3 pt-2 border-t text-xs">
+                        <button onclick="gantiHalamanAbsen(-1)" id="btn-prev-absen" class="px-3 py-1 bg-gray-200 rounded font-semibold text-gray-700 hover:bg-gray-300">⬅️ Prev</button>
+                        <span id="page-info-absen" class="text-gray-500">Hal 1 dari 1</span>
+                        <button onclick="gantiHalamanAbsen(1)" id="btn-next-absen" class="px-3 py-1 bg-gray-200 rounded font-semibold text-gray-700 hover:bg-gray-300">Next ➡️</button>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Tab 4: Pengaturan Perangkat -->
+            <div id="tab-device" class="hidden space-y-3">
+                <div class="bg-gray-50 p-3 rounded border">
+                    <h2 class="font-bold text-gray-700 mb-1 text-sm">Kendali Perangkat Resmi Kantor</h2>
+                    <p class="text-xs text-gray-500 mb-3">Sistem terkunci hanya untuk satu perangkat operasional.</p>
+                    
+                    <div id="device-info-box" class="p-2 mb-3 bg-white border rounded text-xs text-gray-600">
+                        Status Token: Memuat...
+                    </div>
+
+                    <button onclick="daftarkanPerangkatIni()" class="w-full bg-blue-600 text-white py-2 rounded text-xs font-semibold mb-2">Jadikan Perangkat Ini Sebagai Resmi</button>
+                    <button onclick="resetPerangkat()" class="w-full bg-red-600 text-white py-2 rounded text-xs font-semibold">Ganti Perangkat Baru (Jika Rusak)</button>
+                </div>
+
+                <div class="bg-white p-3 rounded border">
+                    <h2 class="font-bold text-gray-700 mb-1 text-sm">Cadangan Data (Backup)</h2>
+                    <p class="text-xs text-gray-500 mb-2">Lakukan minimal seminggu sekali, lalu simpan filenya di luar perangkat ini.</p>
+                    <p id="info-backup" class="text-xs text-amber-700 mb-2"></p>
+                    <button onclick="backupData()" class="w-full bg-emerald-600 text-white py-2 rounded text-xs font-semibold mb-2">⬇️ Download Backup</button>
+                    <label class="block text-xs font-semibold text-gray-600 mb-1">Pulihkan dari file backup:</label>
+                    <input type="file" accept=".json,application/json" onchange="pulihkanData(this)" class="w-full text-xs text-gray-500">
+                </div>
+
+                <div class="bg-white p-3 rounded border">
+                    <button onclick="gantiPassword()" class="w-full bg-gray-700 text-white py-2 rounded text-xs font-semibold">🔑 Ganti Password Operator</button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <script>
+        const PASSWORD_AWAL = "12345"; // segera ganti lewat menu Perangkat
+        const LIMIT_DATA = 10;
+        let pageKaryawan = 1;
+        let pageAbsen = 1;
+
+        // --- ALAT BANTU ---
+        const duaDigit = n => String(n).padStart(2, '0');
+        const tanggalLokal = d => `${d.getFullYear()}-${duaDigit(d.getMonth() + 1)}-${duaDigit(d.getDate())}`;
+        const aman = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+        const fotoAman = f => typeof f === 'string' && /^data:image\/[a-z+.-]+;base64,[A-Za-z0-9+/=]+$/.test(f) ? f : "";
+
+        // --- SISTEM INDEXEDDB UNTUK PULUHAN RIBU DATA ---
+        let db;
+        const dbName = "PalmaPertiwiDB";
+        const dbVersion = 2;
+
+        const dbRequest = indexedDB.open(dbName, dbVersion);
+
+        dbRequest.onerror = function(event) {
+            console.error("Gagal membuka IndexedDB", event);
+            alert("Gagal menginisialisasi database browser.");
+        };
+
+        dbRequest.onsuccess = function(event) {
+            db = event.target.result;
+            db.onversionchange = () => db.close();
+            perbaikiTanggalLama(inisialisasiDataAwal);
+        };
+
+        // Data versi lama memakai tanggal UTC. Dikoreksi sekali; tanggal asli tetap disimpan.
+        function perbaikiTanggalLama(selesai) {
+            const trx = db.transaction(["absensi"], "readwrite");
+            const selisihJam = -new Date().getTimezoneOffset() / 60;
+            trx.objectStore("absensi").openCursor().onsuccess = function(e) {
+                const cursor = e.target.result;
+                if (!cursor) return;
+                const r = cursor.value;
+                if (!r.tglLokal) {
+                    const [j, m] = r.jam.split(':').map(Number);
+                    if (selisihJam > 0 && j + m / 60 < selisihJam) {
+                        const d = new Date(r.tanggal + "T12:00:00");
+                        d.setDate(d.getDate() + 1);
+                        r.tanggalAsli = r.tanggal;
+                        r.tanggal = tanggalLokal(d);
+                    }
+                    r.tglLokal = true;
+                    cursor.update(r);
+                }
+                cursor.continue();
+            };
+            trx.oncomplete = selesai;
+        }
+
+        dbRequest.onupgradeneeded = function(event) {
+            db = event.target.result;
+            if (!db.objectStoreNames.contains("karyawan")) {
+                const storeKaryawan = db.createObjectStore("karyawan", { keyPath: "id", autoIncrement: true });
+                storeKaryawan.createIndex("nik", "nik", { unique: false });
+                storeKaryawan.createIndex("id_karyawan", "id_karyawan", { unique: false });
+            }
+            // Versi 1 memakai ID karyawan sebagai kunci riwayat, sehingga tiap karyawan
+            // hanya bisa tercatat sekali. Pindahkan ke store baru dengan nomor urut.
+            if (!db.objectStoreNames.contains("absensi")) {
+                const baru = db.createObjectStore("absensi", { keyPath: "no", autoIncrement: true });
+                baru.createIndex("tanggal", "tanggal", { unique: false });
+                if (db.objectStoreNames.contains("riwayat")) {
+                    event.target.transaction.objectStore("riwayat").getAll().onsuccess = function(e) {
+                        e.target.result.forEach(r => baru.add(r));
+                        db.deleteObjectStore("riwayat");
+                    };
+                }
+            }
+        };
+
+        dbRequest.onblocked = () => alert("Tutup tab lain yang membuka aplikasi ini, lalu muat ulang.");
+
+        function inisialisasiDataAwal() {
+            const transaction = db.transaction(["karyawan"], "readonly");
+            const store = transaction.objectStore("karyawan");
+            const countRequest = store.count();
+
+            countRequest.onsuccess = function() {
+                if (countRequest.result === 0) {
+                    const transWrite = db.transaction(["karyawan"], "readwrite");
+                    const storeWrite = transWrite.objectStore("karyawan");
+                    storeWrite.add({ 
+                        nik: "9171031702930002", 
+                        id_karyawan: "26TKS017", 
+                        nama: "Fernando Williams Edison Sanggenafa, ST.", 
+                        foto: "" 
+                    });
+                    transWrite.oncomplete = function() {
+                        muatDaftarKaryawan();
+                    };
+                } else {
+                    muatDaftarKaryawan();
+                }
+            };
+            muatRiwayat();
+        }
+
+        setInterval(() => {
+            const now = new Date();
+            document.getElementById('live-clock').innerText = now.toTimeString().split(' ')[0];
+        }, 1000);
+
+        let html5QrCode = null;
+        window.addEventListener('DOMContentLoaded', () => {
+            cekStatusPerangkat();
+        });
+
+        function cekStatusPerangkat() {
+            const officialToken = localStorage.getItem('OFFICIAL_DEVICE_TOKEN');
+            const alertBox = document.getElementById('device-alert');
+            const resultDiv = document.getElementById('scan-result');
+            const scannerWrapper = document.getElementById('scanner-wrapper');
+
+            if (!officialToken) {
+                alertBox.className = "mb-3 p-2 rounded text-xs font-semibold text-center bg-red-100 text-red-700";
+                alertBox.innerText = "⚠️ PERINGATAN: Perangkat ini belum diaktifkan sebagai terminal resmi!";
+                alertBox.classList.remove('hidden');
+
+                resultDiv.innerHTML = "❌ Scanner terkunci. Harap hubungi operator untuk aktivasi di menu Perangkat.";
+                scannerWrapper.classList.add('opacity-50', 'pointer-events-none');
+                document.getElementById('device-info-box').innerHTML = "<b>Status:</b> Belum Terdaftar.";
+            } else {
+                alertBox.className = "mb-3 p-2 rounded text-xs font-semibold text-center bg-green-100 text-green-700";
+                alertBox.innerText = "✔️ Perangkat Publik Siap Digunakan untuk Absensi.";
+                alertBox.classList.remove('hidden');
+
+                scannerWrapper.classList.remove('opacity-50', 'pointer-events-none');
+                document.getElementById('device-info-box').innerHTML = `<b>Status:</b> Aktif<br><span class="text-[10px] text-gray-400">Token: ${officialToken}</span>`;
+                mulaiKamera();
+            }
+        }
+
+        async function hashTeks(teks) {
+            const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(teks));
+            return Array.from(new Uint8Array(buf), b => b.toString(16).padStart(2, '0')).join('');
+        }
+
+        async function passwordBenar(input) {
+            const tersimpan = localStorage.getItem('OPERATOR_PASS_HASH');
+            return tersimpan ? (await hashTeks(input)) === tersimpan : input === PASSWORD_AWAL;
+        }
+
+        async function validasiAkses(tab) {
+            const inputPass = prompt("🔒 Masukan Password Operator:");
+            if (inputPass === null) return;
+
+            if (await passwordBenar(inputPass)) {
+                gantiTab(tab);
+            } else {
+                alert("❌ Password salah! Anda tidak memiliki hak akses ke menu operator.");
+            }
+        }
+
+        async function gantiPassword() {
+            const lama = prompt("Password lama:");
+            if (lama === null) return;
+            if (!(await passwordBenar(lama))) return alert("❌ Password lama salah.");
+            const baru = prompt("Password baru (minimal 6 karakter):");
+            if (baru === null) return;
+            if (baru.length < 6) return alert("Password minimal 6 karakter.");
+            if (prompt("Ulangi password baru:") !== baru) return alert("Password tidak sama.");
+            localStorage.setItem('OPERATOR_PASS_HASH', await hashTeks(baru));
+            alert("✅ Password berhasil diganti.");
+        }
+
+        function daftarkanPerangkatIni() {
+            const newToken = "DEV-PALMA-" + Math.random().toString(36).substring(2, 9).toUpperCase();
+            localStorage.setItem('OFFICIAL_DEVICE_TOKEN', newToken);
+            alert("Perangkat berhasil diaktifkan sebagai terminal resmi!");
+            location.reload();
+        }
+
+        function resetPerangkat() {
+            if (confirm("Yakin ingin melepas perangkat ini?")) {
+                localStorage.removeItem('OFFICIAL_DEVICE_TOKEN');
+                alert("Perangkat berhasil dilepas.");
+                location.reload();
+            }
+        }
+
+        function gantiTab(tab) {
+            const tabs = ['scan', 'karyawan', 'absen', 'device'];
+            tabs.forEach(t => {
+                document.getElementById('tab-' + t).classList.add('hidden');
+                document.getElementById('btn-' + t).className = "py-2 bg-gray-200 text-gray-700 rounded-lg text-[11px] font-medium";
+            });
+
+            document.getElementById('tab-' + tab).classList.remove('hidden');
+            document.getElementById('btn-' + tab).className = "py-2 bg-blue-600 text-white rounded-lg text-[11px] font-medium shadow";
+
+            if (tab === 'karyawan') muatDaftarKaryawan();
+            if (tab === 'absen') muatRiwayat();
+            if (tab === 'device') tampilkanInfoBackup();
+        }
+
+        function evaluasiAbsensi(jamStr) {
+            const jam = jamStr.substring(0, 5);
+
+            if (jam >= "06:30" && jam <= "07:30") {
+                return { jenis: "Masuk", status: "Tepat Waktu (Masuk)" };
+            } else if (jam > "07:30" && jam <= "11:59") {
+                return { jenis: "Masuk", status: "Terlambat (Masuk)" };
+            } else if (jam >= "12:00" && jam <= "13:00") {
+                return { jenis: "Kembali Istirahat", status: "Tepat Waktu (Istirahat)" };
+            } else if (jam > "13:00" && jam <= "14:59") {
+                return { jenis: "Kembali Istirahat", status: "Terlambat (Istirahat)" };
+            } else if (jam >= "15:00" && jam <= "16:00") {
+                return { jenis: "Pulang", status: "Pulang Tepat Waktu" };
+            } else if (jam > "16:00") {
+                return { jenis: "Pulang", status: "Lembur" };
+            } else {
+                return { jenis: "Masuk", status: "Datang Awal (Masuk)" };
+            }
+        }
+
+        let lastScanTime = 0;
+        let lastScanId = "";
+
+        function onScanSuccess(decodedText) {
+            if (!localStorage.getItem('OFFICIAL_DEVICE_TOKEN')) return;
+
+            // Jeda 5 detik untuk kode yang sama agar pesan tidak tertimpa
+            const currentTime = Date.now();
+            if (decodedText === lastScanId && (currentTime - lastScanTime < 5000)) return;
+            lastScanTime = currentTime;
+            lastScanId = decodedText;
+
+            const resultDiv = document.getElementById('scan-result');
+            if (!db) {
+                resultDiv.innerHTML = `<span class="text-red-600">❌ Database belum siap!</span>`;
+                return;
+            }
+
+            const [nikScan, idScan] = decodedText.split('|').map(t => t.trim());
+            const transaction = db.transaction(["karyawan", "absensi"], "readwrite");
+            const storeRiwayat = transaction.objectStore("absensi");
+            let pesan = `<span class="text-red-600">❌ Kartu tidak dikenali!</span>`;
+
+            transaction.oncomplete = () => { resultDiv.innerHTML = pesan; muatRiwayat(); };
+            transaction.onerror = () => { resultDiv.innerHTML = `<span class="text-red-600">❌ Gagal menyimpan, silakan scan ulang.</span>`; lastScanId = ""; };
+
+            transaction.objectStore("karyawan").index("nik").getAll(nikScan || "").onsuccess = function(e) {
+                const karyawan = e.target.result.find(k => k.id_karyawan.trim() === idScan);
+                if (!karyawan) return;
+
+                const now = new Date();
+                const jamString = now.toTimeString().split(' ')[0];
+                const tanggalString = tanggalLokal(now);
+                const hasil = evaluasiAbsensi(jamString);
+
+                storeRiwayat.index("tanggal").getAll(tanggalString).onsuccess = function(ev) {
+                    const foto = fotoAman(karyawan.foto);
+                    const gambar = foto ? `<img src="${foto}" alt="" class="w-20 h-24 object-cover rounded border mx-auto mb-1">` : "";
+
+                    if (ev.target.result.some(r => r.nik === karyawan.nik && r.jenis === hasil.jenis)) {
+                        pesan = `${gambar}<span class="text-amber-600 font-bold">⚠️ ${aman(karyawan.nama)} sudah melakukan absen (${hasil.jenis}) hari ini!</span>`;
+                        return;
+                    }
+
+                    storeRiwayat.add({
+                        nama: karyawan.nama,
+                        id: karyawan.id_karyawan,
+                        nik: karyawan.nik,
+                        tanggal: tanggalString,
+                        jam: jamString,
+                        jenis: hasil.jenis,
+                        status: hasil.status,
+                        tglLokal: true
+                    });
+                    pesan = `${gambar}<span class="text-green-600 font-bold">✅ Berhasil Absen: ${aman(karyawan.nama)}</span><br><span class="text-xs text-gray-500">${hasil.jenis} - ${hasil.status} (${jamString})</span>`;
+                };
+            };
+        }
+
+        function mulaiKamera() {
+            if (!html5QrCode) {
+                html5QrCode = new Html5Qrcode("reader");
+            }
+            html5QrCode.start(
+                { facingMode: "environment" },
+                { fps: 10, qrbox: 200 },
+                onScanSuccess
+            ).then(() => {
+                document.getElementById('scan-result').innerText = "Siap. Arahkan QR ID Card ke kamera.";
+            }).catch(err => {
+                console.error("Kamera error:", err);
+                document.getElementById('scan-result').innerText = "❌ Kamera tidak bisa dibuka. Izinkan akses kamera, buka lewat HTTPS, lalu muat ulang halaman.";
+            });
+        }
+
+        function potongFoto(file, selesai) {
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const img = new Image();
+                img.onload = function() {
+                    // potong tengah dengan rasio 4:5 agar tidak gepeng
+                    const lebar = Math.min(img.width, img.height * 0.8);
+                    const tinggi = lebar / 0.8;
+                    const canvas = document.createElement('canvas');
+                    canvas.width = 200;
+                    canvas.height = 250;
+                    canvas.getContext('2d').drawImage(img, (img.width - lebar) / 2, (img.height - tinggi) / 2, lebar, tinggi, 0, 0, 200, 250);
+                    selesai(canvas.toDataURL('image/jpeg', 0.7));
+                };
+                img.onerror = () => alert("File foto tidak bisa dibaca. Gunakan JPG atau PNG.");
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function tambahDanGenerate() {
+            const nik = document.getElementById('input-nik').value.trim();
+            const id = document.getElementById('input-id').value.trim();
+            const nama = document.getElementById('input-nama').value.trim();
+            const file = document.getElementById('input-foto').files[0];
+
+            if (!nik || !id || !nama) return alert("NIK, ID, dan Nama wajib diisi!");
+            if ((nik + id).includes('|')) return alert("NIK dan ID tidak boleh memakai tanda |");
+
+            if (file) potongFoto(file, foto => simpanDataKaryawan(nik, id, nama, foto));
+            else simpanDataKaryawan(nik, id, nama, "");
+        }
+
+
+
+        function simpanDataKaryawan(nik, id, nama, foto) {
+            if (!db) return;
+            const transaction = db.transaction(["karyawan"], "readwrite");
+            const store = transaction.objectStore("karyawan");
+            let ganda = null;
+
+            store.getAll().onsuccess = function(e) {
+                ganda = e.target.result.find(k => k.nik.trim() === nik || k.id_karyawan.trim().toLowerCase() === id.toLowerCase());
+                if (!ganda) store.add({ nik, id_karyawan: id, nama, foto });
+            };
+
+            transaction.oncomplete = function() {
+                if (ganda) return alert(`NIK atau ID sudah dipakai oleh ${ganda.nama}.`);
+                tampilkanKartu(nik, id, nama, foto);
+                alert("Karyawan berhasil disimpan!");
+                ['input-nik', 'input-id', 'input-nama', 'input-foto'].forEach(x => document.getElementById(x).value = '');
+                muatDaftarKaryawan();
+            };
+        }
+
+        function gantiFotoKaryawan(idKey, inputElement) {
+            const file = inputElement.files && inputElement.files[0];
+            if (!file) return;
+            potongFoto(file, foto => {
+                const transaction = db.transaction(["karyawan"], "readwrite");
+                const store = transaction.objectStore("karyawan");
+                let karyawan;
+                store.get(idKey).onsuccess = function(e) {
+                    karyawan = e.target.result;
+                    karyawan.foto = foto;
+                    store.put(karyawan);
+                };
+                transaction.oncomplete = function() {
+                    alert("Foto berhasil diperbarui!");
+                    muatDaftarKaryawan();
+                    tampilkanKartu(karyawan.nik, karyawan.id_karyawan, karyawan.nama, karyawan.foto);
+                };
+            });
+        }
+
+        function lihatKartu(idKey) {
+            db.transaction(["karyawan"], "readonly").objectStore("karyawan").get(idKey).onsuccess = function(e) {
+                const k = e.target.result;
+                if (k) tampilkanKartu(k.nik, k.id_karyawan, k.nama, k.foto);
+            };
+        }
+
+        function tampilkanKartu(nik, id, nama, foto) {
+            const teksQr = nik + "|" + id;
+
+            document.getElementById('container-qrcode').classList.remove('hidden');
+            document.getElementById('preview-nama').innerText = nama;
+            document.getElementById('preview-id').innerText = "ID: " + id;
+            document.getElementById('preview-nik').innerText = "NIK: " + nik;
+
+            const imgEl = document.getElementById('preview-foto');
+            const noFotoEl = document.getElementById('preview-no-foto');
+
+            if (foto && foto.trim() !== "") {
+                imgEl.src = foto;
+                imgEl.style.display = "block";
+                noFotoEl.style.display = "none";
+            } else {
+                imgEl.style.display = "none";
+                noFotoEl.style.display = "flex";
+            }
+            
+            document.getElementById('qrcode').innerHTML = "";
+            new QRCode(document.getElementById("qrcode"), {
+                text: teksQr,
+                width: 120,
+                height: 120
+            });
+        }
+
+        function downloadIDCardPNG() {
+            const cardContainer = document.getElementById('id-card-preview');
+            const namaKaryawan = document.getElementById('preview-nama').innerText || "Karyawan";
+
+            html2canvas(cardContainer, {
+                scale: 3,
+                useCORS: true,
+                backgroundColor: "#ffffff"
+            }).then(canvas => {
+                const imageURI = canvas.toDataURL("image/png");
+                const downloadLink = document.createElement("a");
+                downloadLink.href = imageURI;
+                downloadLink.download = "ID_Card_" + namaKaryawan.replace(/[^a-zA-Z0-9]/g, "_") + ".png";
+                document.body.appendChild(downloadLink);
+                downloadLink.click();
+                document.body.removeChild(downloadLink);
+            });
+        }
+
+        function muatDaftarKaryawan() {
+            if (!db) return;
+            const transaction = db.transaction(["karyawan"], "readonly");
+            const store = transaction.objectStore("karyawan");
+            store.getAll().onsuccess = function(e) {
+                const listKaryawan = e.target.result;
+                const container = document.getElementById('list-db-karyawan');
+                const keyword = document.getElementById('search-karyawan').value.toLowerCase();
+
+                const filtered = listKaryawan.filter(k => 
+                    k.nik.toLowerCase().includes(keyword) || 
+                    k.id_karyawan.toLowerCase().includes(keyword) || 
+                    k.nama.toLowerCase().includes(keyword)
+                );
+
+                const totalPage = Math.ceil(filtered.length / LIMIT_DATA) || 1;
+                if (pageKaryawan > totalPage) pageKaryawan = totalPage;
+                if (pageKaryawan < 1) pageKaryawan = 1;
+
+                const start = (pageKaryawan - 1) * LIMIT_DATA;
+                const paginatedData = filtered.slice(start, start + LIMIT_DATA);
+
+                document.getElementById('page-info-karyawan').innerText = `Hal ${pageKaryawan} dari ${totalPage}`;
+                document.getElementById('btn-prev-karyawan').disabled = pageKaryawan === 1;
+                document.getElementById('btn-next-karyawan').disabled = pageKaryawan === totalPage;
+
+                if (paginatedData.length === 0) {
+                    container.innerHTML = "<div class='text-center py-4 text-gray-400'>Karyawan tidak ditemukan.</div>";
+                    return;
+                }
+
+                let html = "";
+                paginatedData.forEach((k) => {
+                    const fotoThumbnail = fotoAman(k.foto) ? `<img src="${fotoAman(k.foto)}" class="w-8 h-10 object-cover rounded border">` : `<div class="w-8 h-10 bg-gray-200 rounded flex items-center justify-center text-[9px] text-gray-400">No</div>`;
+                    
+                    html += `<div class="p-2 bg-gray-50 border rounded flex justify-between items-center hover:bg-blue-50 transition mb-1">
+                        <div onclick="lihatKartu(${Number(k.id)})" class="cursor-pointer flex items-center space-x-2 flex-1">
+                            ${fotoThumbnail}
+                            <div>
+                                <strong class="text-blue-900 underline text-xs">${aman(k.nama)}</strong><br>
+                                <span class="text-gray-500 text-[10px]">ID: ${aman(k.id_karyawan)} | NIK: ${aman(k.nik)}</span>
+                            </div>
+                        </div>
+                        <div class="flex items-center space-x-1">
+                            <label class="cursor-pointer bg-blue-50 text-blue-700 border border-blue-200 px-2 py-1 rounded text-[10px] font-semibold hover:bg-blue-100">
+                                📷 Ganti
+                                <input type="file" accept="image/*" class="hidden" onchange="gantiFotoKaryawan(${Number(k.id)}, this)">
+                            </label>
+                            <button onclick="hapusKaryawan(${Number(k.id)})" class="text-red-600 font-bold px-2 py-1 text-[10px] bg-red-50 rounded border border-red-200 hover:bg-red-100">Hapus</button>
+                        </div>
+                    </div>`;
+                });
+                container.innerHTML = html;
+            };
+        }
+
+        function gantiHalamanKaryawan(dir) {
+            pageKaryawan += dir;
+            muatDaftarKaryawan();
+        }
+
+        function hapusKaryawan(idKey) {
+            if (confirm("Hapus data karyawan ini?")) {
+                const transaction = db.transaction(["karyawan"], "readwrite");
+                const store = transaction.objectStore("karyawan");
+                store.delete(idKey);
+                transaction.oncomplete = function() {
+                    muatDaftarKaryawan();
+                };
+            }
+        }
+
+        function muatRiwayat() {
+            if (!db) return;
+            const transaction = db.transaction(["absensi"], "readonly");
+            const store = transaction.objectStore("absensi");
+            store.getAll().onsuccess = function(e) {
+                const riwayat = e.target.result.reverse();
+                const container = document.getElementById('list-riwayat');
+                const keyword = document.getElementById('search-absen').value.toLowerCase();
+
+                const filtered = riwayat.filter(r => 
+                    r.nik.toLowerCase().includes(keyword) || 
+                    r.id.toLowerCase().includes(keyword) || 
+                    r.nama.toLowerCase().includes(keyword) ||
+                    r.tanggal.toLowerCase().includes(keyword)
+                );
+                
+                const totalPage = Math.ceil(filtered.length / LIMIT_DATA) || 1;
+                if (pageAbsen > totalPage) pageAbsen = totalPage;
+                if (pageAbsen < 1) pageAbsen = 1;
+
+                const start = (pageAbsen - 1) * LIMIT_DATA;
+                const paginatedData = filtered.slice(start, start + LIMIT_DATA);
+
+                document.getElementById('page-info-absen').innerText = `Hal ${pageAbsen} dari ${totalPage}`;
+                document.getElementById('btn-prev-absen').disabled = pageAbsen === 1;
+                document.getElementById('btn-next-absen').disabled = pageAbsen === totalPage;
+
+                if (paginatedData.length === 0) {
+                    container.innerHTML = "<div class='text-center py-4 text-gray-400'>Riwayat absensi tidak ditemukan.</div>";
+                    return;
+                }
+
+                let html = "";
+                paginatedData.forEach(r => {
+                    html += `<div class="p-2 bg-gray-50 border rounded mb-1">
+                        <b>${aman(r.nama)}</b> (${aman(r.id)})<br>
+                        <span class="text-blue-600">${aman(r.jenis)}</span> | Status: <span class="font-semibold">${aman(r.status)}</span><br>
+                        <span class="text-gray-400 text-[10px]">${aman(r.tanggal)} ${aman(r.jam)} | NIK: ${aman(r.nik)}</span>
+                    </div>`;
+                });
+                container.innerHTML = html;
+            };
+        }
+
+        function gantiHalamanAbsen(dir) {
+            pageAbsen += dir;
+            muatRiwayat();
+        }
+
+        // --- MASTER LAPORAN REKAP HARIAN OTOMATIS UNTUK BENDAHARA ---
+        function exportKeExcelRapi() {
+            if (!db) return alert("Database belum siap!");
+
+            db.transaction(["absensi"], "readonly").objectStore("absensi").getAll().onsuccess = function(e) {
+                const riwayat = e.target.result;
+                if (riwayat.length === 0) return alert("Belum ada data absensi untuk diexport!");
+
+                // 1 Karyawan 1 Baris per Hari
+                const masterMap = {};
+                riwayat.forEach(r => {
+                    const kunci = r.tanggal + "_" + r.nik;
+                    const m = masterMap[kunci] || (masterMap[kunci] = {
+                        tanggal: r.tanggal, id: r.id, nik: r.nik, nama: r.nama,
+                        masuk: "-", statusMasuk: "-", istirahat: "-", statusIstirahat: "-", pulang: "-", statusPulang: "-"
+                    });
+                    const kolom = r.jenis === "Kembali Istirahat" ? ["istirahat", "statusIstirahat"]
+                        : r.jenis === "Pulang" ? ["pulang", "statusPulang"]
+                        : ["masuk", "statusMasuk"]; // termasuk data lama "Diluar Jam"
+                    if (m[kolom[0]] === "-") {
+                        m[kolom[0]] = r.jam;
+                        m[kolom[1]] = r.status;
+                    }
+                });
+
+                const data = Object.values(masterMap)
+                    .sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.nama.localeCompare(b.nama));
+                const judul = ["Tanggal", "ID Karyawan", "NIK", "Nama Karyawan", "Jam Masuk", "Status Masuk", "Jam Istirahat", "Status Istirahat", "Jam Pulang", "Status Pulang"];
+                const baris = data.map(m => [m.tanggal, m.id, m.nik, m.nama, m.masuk, m.statusMasuk, m.istirahat, m.statusIstirahat, m.pulang, m.statusPulang]);
+
+                const sheet = XLSX.utils.aoa_to_sheet([judul, ...baris]);
+                sheet['!cols'] = [12, 14, 20, 40, 11, 24, 13, 24, 11, 20].map(wch => ({ wch }));
+                sheet['!autofilter'] = { ref: sheet['!ref'] };
+                const buku = XLSX.utils.book_new();
+                XLSX.utils.book_append_sheet(buku, sheet, "Master Rekap Absensi");
+                XLSX.writeFile(buku, "Master_Rekap_Absensi_" + tanggalLokal(new Date()) + ".xlsx");
+            };
+        }
+
+        // --- BACKUP & PEMULIHAN DATA ---
+        function tampilkanInfoBackup() {
+            const t = localStorage.getItem('BACKUP_TERAKHIR');
+            document.getElementById('info-backup').innerText = t ? "Backup terakhir: " + t : "⚠️ Belum pernah backup.";
+        }
+
+        function backupData() {
+            if (!db) return;
+            const trx = db.transaction(["karyawan", "absensi"], "readonly");
+            const k = trx.objectStore("karyawan").getAll();
+            const r = trx.objectStore("absensi").getAll();
+            trx.oncomplete = function() {
+                const blob = new Blob([JSON.stringify({ aplikasi: dbName, karyawan: k.result, riwayat: r.result })], { type: 'application/json' });
+                const link = document.createElement("a");
+                link.href = URL.createObjectURL(blob);
+                link.download = "Backup_Absensi_" + tanggalLokal(new Date()) + ".json";
+                document.body.appendChild(link);
+                link.click();
+                link.remove();
+                localStorage.setItem('BACKUP_TERAKHIR', new Date().toLocaleString('id-ID'));
+                tampilkanInfoBackup();
+            };
+        }
+
+        // Menambahkan data yang belum ada; data di perangkat ini tidak dihapus.
+        function pulihkanData(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function() {
+                input.value = '';
+                let data;
+                try { data = JSON.parse(reader.result); } catch (e) { data = null; }
+                const teks = (o, kunci) => o && kunci.every(x => typeof o[x] === 'string');
+                if (!data || data.aplikasi !== dbName || !Array.isArray(data.karyawan) || !Array.isArray(data.riwayat)
+                    || !data.karyawan.every(k => teks(k, ['nik', 'id_karyawan', 'nama']))
+                    || !data.riwayat.every(r => teks(r, ['nik', 'id', 'nama', 'tanggal', 'jam', 'jenis', 'status']))) {
+                    return alert("❌ File backup tidak valid.");
+                }
+
+                const trx = db.transaction(["karyawan", "absensi"], "readwrite");
+                const sk = trx.objectStore("karyawan");
+                const sr = trx.objectStore("absensi");
+                let nk = 0, nr = 0;
+                sk.getAll().onsuccess = function(e) {
+                    const nik = new Set(e.target.result.map(k => k.nik));
+                    const idk = new Set(e.target.result.map(k => k.id_karyawan));
+                    data.karyawan.forEach(({ id, ...k }) => {
+                        if (nik.has(k.nik) || idk.has(k.id_karyawan)) return;
+                        nik.add(k.nik); idk.add(k.id_karyawan);
+                        k.foto = fotoAman(k.foto);
+                        sk.add(k); nk++;
+                    });
+                };
+                sr.getAll().onsuccess = function(e) {
+                    const kunci = r => [r.tanggal, r.nik, r.jenis].join('|');
+                    const ada = new Set(e.target.result.map(kunci));
+                    data.riwayat.forEach(({ no, ...r }) => {
+                        if (ada.has(kunci(r))) return;
+                        ada.add(kunci(r));
+                        sr.add(r); nr++;
+                    });
+                };
+                trx.oncomplete = () => perbaikiTanggalLama(() => {
+                    alert(`✅ Dipulihkan: ${nk} karyawan, ${nr} catatan absensi.`);
+                    muatDaftarKaryawan();
+                    muatRiwayat();
+                });
+                trx.onabort = () => alert("❌ Pemulihan gagal, tidak ada data yang diubah.");
+            };
+            reader.readAsText(file);
+        }
+    </script>
+</body>
+</html>
