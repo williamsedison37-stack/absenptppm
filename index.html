@@ -1,4 +1,4 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="id">
 <head>
     <meta charset="UTF-8">
@@ -113,11 +113,29 @@
 
             <!-- Tab 3: Rekap Absensi & Export ke Bendahara -->
             <div id="tab-absen" class="hidden space-y-3">
+                <details class="bg-gray-50 p-3 rounded border">
+                    <summary class="font-bold text-gray-700 text-sm cursor-pointer">✏️ Koreksi: Tambah Absen Manual</summary>
+                    <p class="text-[11px] text-gray-500 my-2">Untuk karyawan yang lupa atau gagal scan. Catatan diberi tanda "Manual".</p>
+                    <input type="text" id="manual-id" placeholder="ID Karyawan (cth: 26TKS017)" class="w-full p-1.5 text-xs border rounded mb-2">
+                    <div class="grid grid-cols-2 gap-2 mb-2">
+                        <input type="date" id="manual-tanggal" class="p-1.5 text-xs border rounded">
+                        <input type="time" id="manual-jam" class="p-1.5 text-xs border rounded">
+                    </div>
+                    <select id="manual-jenis" class="w-full p-1.5 text-xs border rounded mb-2 bg-white">
+                        <option>Masuk</option>
+                        <option>Kembali Istirahat</option>
+                        <option>Pulang</option>
+                    </select>
+                    <button onclick="tambahAbsenManual()" class="w-full bg-blue-600 text-white py-1.5 rounded text-xs font-semibold">Simpan Catatan</button>
+                </details>
+
                 <div class="bg-white p-3 rounded border">
                     <div class="flex justify-between items-center mb-2">
                         <h2 class="font-bold text-gray-700 text-sm">Laporan Master untuk Bendahara</h2>
                         <button onclick="exportKeExcelRapi()" class="bg-emerald-600 text-white px-3 py-1 rounded text-xs font-semibold shadow hover:bg-emerald-700">📥 Download Master Excel (.xlsx)</button>
                     </div>
+                    <label class="block text-[11px] font-semibold text-gray-600 mb-1">Bulan laporan (kosongkan untuk semua data):</label>
+                    <input type="month" id="bulan-export" class="w-full p-1.5 text-xs border rounded mb-2">
                     <p class="text-[11px] text-gray-500 mb-2">Mengunduh laporan rekap harian per karyawan secara otomatis dan terstruktur.</p>
                     
                     <input type="text" id="search-absen" oninput="pageAbsen=1; muatRiwayat();" placeholder="🔍 Cari riwayat berdasarkan NIK, ID, atau Nama..." class="w-full p-1.5 text-xs border rounded mb-2 bg-gray-50">
@@ -665,7 +683,7 @@
             const transaction = db.transaction(["absensi"], "readonly");
             const store = transaction.objectStore("absensi");
             store.getAll().onsuccess = function(e) {
-                const riwayat = e.target.result.reverse();
+                const riwayat = e.target.result.sort((a, b) => (b.tanggal + b.jam).localeCompare(a.tanggal + a.jam));
                 const container = document.getElementById('list-riwayat');
                 const keyword = document.getElementById('search-absen').value.toLowerCase();
 
@@ -698,6 +716,7 @@
                         <b>${aman(r.nama)}</b> (${aman(r.id)})<br>
                         <span class="text-blue-600">${aman(r.jenis)}</span> | Status: <span class="font-semibold">${aman(r.status)}</span><br>
                         <span class="text-gray-400 text-[10px]">${aman(r.tanggal)} ${aman(r.jam)} | NIK: ${aman(r.nik)}</span>
+                        <button onclick="hapusAbsen(${Number(r.no)})" class="float-right text-red-600 text-[10px] font-semibold">Hapus</button>
                     </div>`;
                 });
                 container.innerHTML = html;
@@ -709,12 +728,52 @@
             muatRiwayat();
         }
 
+        // --- KOREKSI ABSENSI ---
+        function tambahAbsenManual() {
+            const idInput = document.getElementById('manual-id').value.trim().toLowerCase();
+            const tanggal = document.getElementById('manual-tanggal').value;
+            const jam = document.getElementById('manual-jam').value;
+            const jenis = document.getElementById('manual-jenis').value;
+            if (!idInput || !tanggal || !jam) return alert("ID, tanggal, dan jam wajib diisi!");
+            if (new Date(tanggal + "T" + jam) > new Date()) return alert("Waktu belum terjadi.");
+
+            const trx = db.transaction(["karyawan", "absensi"], "readwrite");
+            const store = trx.objectStore("absensi");
+            let pesan = "❌ ID Karyawan tidak ditemukan.";
+            trx.objectStore("karyawan").getAll().onsuccess = function(e) {
+                const k = e.target.result.find(x => x.id_karyawan.trim().toLowerCase() === idInput);
+                if (!k) return;
+                store.index("tanggal").getAll(tanggal).onsuccess = function(ev) {
+                    if (ev.target.result.some(r => r.nik === k.nik && r.jenis === jenis)) {
+                        pesan = `${k.nama} sudah punya catatan ${jenis} pada tanggal itu. Hapus dulu jika salah.`;
+                        return;
+                    }
+                    const hasil = evaluasiAbsensi(jam);
+                    store.add({
+                        nama: k.nama, id: k.id_karyawan, nik: k.nik, tanggal, jam: jam + ":00", jenis,
+                        status: hasil.jenis === jenis ? hasil.status + " - Manual" : "Manual",
+                        tglLokal: true
+                    });
+                    pesan = `✅ Catatan ${jenis} untuk ${k.nama} disimpan.`;
+                };
+            };
+            trx.oncomplete = () => { alert(pesan); muatRiwayat(); };
+        }
+
+        function hapusAbsen(no) {
+            if (!confirm("Hapus catatan absensi ini? Tidak bisa dibatalkan.")) return;
+            const trx = db.transaction(["absensi"], "readwrite");
+            trx.objectStore("absensi").delete(no);
+            trx.oncomplete = muatRiwayat;
+        }
+
         // --- MASTER LAPORAN REKAP HARIAN OTOMATIS UNTUK BENDAHARA ---
         function exportKeExcelRapi() {
             if (!db) return alert("Database belum siap!");
 
             db.transaction(["absensi"], "readonly").objectStore("absensi").getAll().onsuccess = function(e) {
-                const riwayat = e.target.result;
+                const bulan = document.getElementById('bulan-export').value;
+                const riwayat = e.target.result.filter(r => r.tanggal.startsWith(bulan));
                 if (riwayat.length === 0) return alert("Belum ada data absensi untuk diexport!");
 
                 // 1 Karyawan 1 Baris per Hari
@@ -744,7 +803,7 @@
                 sheet['!autofilter'] = { ref: sheet['!ref'] };
                 const buku = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(buku, sheet, "Master Rekap Absensi");
-                XLSX.writeFile(buku, "Master_Rekap_Absensi_" + tanggalLokal(new Date()) + ".xlsx");
+                XLSX.writeFile(buku, "Master_Rekap_Absensi_" + (bulan || tanggalLokal(new Date())) + ".xlsx");
             };
         }
 
