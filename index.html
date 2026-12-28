@@ -512,8 +512,20 @@
                 return;
             }
 
+            resultDiv.innerText = "⏳ QR terbaca, sedang diproses...";
+            const gagal = sebab => {
+                resultDiv.innerHTML = `<span class="text-red-600">❌ Absen gagal disimpan: ${aman(sebab)}. Tutup aplikasi, buka lagi, lalu scan ulang.</span>`;
+                lastScanId = "";
+            };
+
             const [nikScan, idScan] = decodedText.split('|').map(t => t.trim());
-            const transaction = db.transaction(["karyawan", "absensi"], "readwrite");
+            let transaction;
+            try {
+                transaction = db.transaction(["karyawan", "absensi"], "readwrite");
+            } catch (err) {
+                return gagal(err.message);
+            }
+            transaction.onabort = () => gagal(transaction.error ? transaction.error.message : "kesalahan data");
             const storeRiwayat = transaction.objectStore("absensi");
             let pesan = `<span class="text-red-600">❌ Kartu tidak dikenali!</span>`;
 
@@ -521,11 +533,17 @@
             transaction.oncomplete = () => {
                 if (noBaru !== null) return lengkapiFoto(noBaru, namaBaru, pesan);
                 resultDiv.innerHTML = pesan;
+                if (!localStorage.getItem('SYNC_URL')) resultDiv.innerHTML += `<br><span class="text-amber-600 text-xs">Spreadsheet belum dihubungkan di HP ini (menu Perangkat).</span>`;
             };
             transaction.onerror = () => { resultDiv.innerHTML = `<span class="text-red-600">❌ Gagal menyimpan, silakan scan ulang.</span>`; lastScanId = ""; };
 
-            transaction.objectStore("karyawan").index("nik").getAll(nikScan || "").onsuccess = function(e) {
-                const karyawan = e.target.result.find(k => k.id_karyawan.trim() === idScan);
+            transaction.objectStore("karyawan").getAll().onsuccess = function(e) {
+                const bersih = v => String(v ?? "").trim();
+                if (!e.target.result.length) {
+                    pesan = `<span class="text-red-600">❌ Data karyawan di HP ini masih kosong. Ambil dulu data karyawan lewat menu Perangkat.</span>`;
+                    return;
+                }
+                const karyawan = e.target.result.find(k => bersih(k.nik) === nikScan && bersih(k.id_karyawan) === idScan);
                 if (!karyawan) return;
 
                 const now = new Date();
