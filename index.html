@@ -123,6 +123,7 @@
                     </div>
                     <select id="manual-jenis" class="w-full p-1.5 text-xs border rounded mb-2 bg-white">
                         <option>Masuk</option>
+                        <option>Keluar Istirahat</option>
                         <option>Kembali Istirahat</option>
                         <option>Pulang</option>
                     </select>
@@ -397,7 +398,20 @@
             }
         }
 
-        function evaluasiAbsensi(jamStr) {
+        // --- ATURAN JAM ---
+        const JEDA_ISTIRAHAT = 5; // menit minimal antara scan keluar dan kembali istirahat
+        const keMenit = jam => Number(jam.substring(0, 2)) * 60 + Number(jam.substring(3, 5));
+
+        // Lembur dihitung mulai jam 16.00
+        function lamaLembur(jam) {
+            const menit = keMenit(jam) - 16 * 60;
+            if (menit <= 0) return "";
+            const j = Math.floor(menit / 60), m = menit % 60;
+            return [j ? j + " jam" : "", m ? m + " menit" : ""].filter(Boolean).join(" ");
+        }
+
+        // sudahKeluar: hari itu sudah ada catatan Keluar Istirahat
+        function evaluasiAbsensi(jamStr, sudahKeluar) {
             const jam = jamStr.substring(0, 5);
 
             if (jam >= "06:30" && jam <= "07:30") {
@@ -405,13 +419,15 @@
             } else if (jam > "07:30" && jam <= "11:59") {
                 return { jenis: "Masuk", status: "Terlambat (Masuk)" };
             } else if (jam >= "12:00" && jam <= "13:00") {
-                return { jenis: "Kembali Istirahat", status: "Tepat Waktu (Istirahat)" };
+                return sudahKeluar
+                    ? { jenis: "Kembali Istirahat", status: "Tepat Waktu (Istirahat)" }
+                    : { jenis: "Keluar Istirahat", status: "Keluar Istirahat" };
             } else if (jam > "13:00" && jam <= "14:59") {
                 return { jenis: "Kembali Istirahat", status: "Terlambat (Istirahat)" };
             } else if (jam >= "15:00" && jam <= "16:00") {
                 return { jenis: "Pulang", status: "Pulang Tepat Waktu" };
             } else if (jam > "16:00") {
-                return { jenis: "Pulang", status: "Lembur" };
+                return { jenis: "Pulang", status: "Lembur " + lamaLembur(jam) };
             } else {
                 return { jenis: "Masuk", status: "Datang Awal (Masuk)" };
             }
@@ -450,13 +466,21 @@
                 const now = new Date();
                 const jamString = now.toTimeString().split(' ')[0];
                 const tanggalString = tanggalLokal(now);
-                const hasil = evaluasiAbsensi(jamString);
-
                 storeRiwayat.index("tanggal").getAll(tanggalString).onsuccess = function(ev) {
                     const foto = fotoAman(karyawan.foto);
                     const gambar = foto ? `<img src="${foto}" alt="" class="w-20 h-24 object-cover rounded border mx-auto mb-1">` : "";
 
-                    if (ev.target.result.some(r => r.nik === karyawan.nik && r.jenis === hasil.jenis)) {
+                    const catatan = ev.target.result.filter(r => r.nik === karyawan.nik);
+                    const keluar = catatan.find(r => r.jenis === "Keluar Istirahat");
+                    const hasil = evaluasiAbsensi(jamString, !!keluar);
+
+                    // Cegah scan dobel langsung tercatat sebagai "Kembali Istirahat"
+                    if (keluar && hasil.jenis === "Kembali Istirahat" && keMenit(jamString) - keMenit(keluar.jam) < JEDA_ISTIRAHAT) {
+                        pesan = `${gambar}<span class="text-amber-600 font-bold">⚠️ ${aman(karyawan.nama)} baru saja scan keluar istirahat (${aman(keluar.jam)}).</span>`;
+                        return;
+                    }
+
+                    if (catatan.some(r => r.jenis === hasil.jenis)) {
                         pesan = `${gambar}<span class="text-amber-600 font-bold">⚠️ ${aman(karyawan.nama)} sudah melakukan absen (${hasil.jenis}) hari ini!</span>`;
                         return;
                     }
@@ -878,7 +902,7 @@
                         pesan = `${k.nama} sudah punya catatan ${jenis} pada tanggal itu. Hapus dulu jika salah.`;
                         return;
                     }
-                    const hasil = evaluasiAbsensi(jam);
+                    const hasil = evaluasiAbsensi(jam, jenis === "Kembali Istirahat");
                     store.add({
                         nama: k.nama, id: k.id_karyawan, nik: k.nik, tanggal, jam: jam + ":00", jenis,
                         status: hasil.jenis === jenis ? hasil.status + " - Manual" : "Manual",
@@ -921,8 +945,12 @@
                     const kunci = r.tanggal + "_" + r.nik;
                     const m = masterMap[kunci] || (masterMap[kunci] = {
                         tanggal: r.tanggal, id: r.id, nik: r.nik, nama: r.nama,
-                        masuk: "-", statusMasuk: "-", istirahat: "-", statusIstirahat: "-", pulang: "-", statusPulang: "-"
+                        masuk: "-", statusMasuk: "-", keluar: "-", istirahat: "-", statusIstirahat: "-", pulang: "-", statusPulang: "-"
                     });
+                    if (r.jenis === "Keluar Istirahat") {
+                        if (m.keluar === "-") m.keluar = r.jam;
+                        return;
+                    }
                     const kolom = r.jenis === "Kembali Istirahat" ? ["istirahat", "statusIstirahat"]
                         : r.jenis === "Pulang" ? ["pulang", "statusPulang"]
                         : ["masuk", "statusMasuk"]; // termasuk data lama "Diluar Jam"
@@ -934,11 +962,12 @@
 
                 const data = Object.values(masterMap)
                     .sort((a, b) => a.tanggal.localeCompare(b.tanggal) || a.nama.localeCompare(b.nama));
-                const judul = ["Tanggal", "ID Karyawan", "NIK", "Nama Karyawan", "Jam Masuk", "Status Masuk", "Jam Istirahat", "Status Istirahat", "Jam Pulang", "Status Pulang"];
-                const baris = data.map(m => [m.tanggal, m.id, m.nik, m.nama, m.masuk, m.statusMasuk, m.istirahat, m.statusIstirahat, m.pulang, m.statusPulang]);
+                const judul = ["Tanggal", "ID Karyawan", "NIK", "Nama Karyawan", "Jam Masuk", "Status Masuk", "Jam Keluar Istirahat", "Jam Kembali Istirahat", "Status Istirahat", "Jam Pulang", "Status Pulang", "Lama Lembur"];
+                const baris = data.map(m => [m.tanggal, m.id, m.nik, m.nama, m.masuk, m.statusMasuk, m.keluar, m.istirahat, m.statusIstirahat, m.pulang, m.statusPulang,
+                    (m.pulang !== "-" && lamaLembur(m.pulang)) || "-"]);
 
                 const sheet = XLSX.utils.aoa_to_sheet([judul, ...baris]);
-                sheet['!cols'] = [12, 14, 20, 40, 11, 24, 13, 24, 11, 20].map(wch => ({ wch }));
+                sheet['!cols'] = [12, 14, 20, 40, 11, 24, 20, 21, 24, 11, 24, 18].map(wch => ({ wch }));
                 sheet['!autofilter'] = { ref: sheet['!ref'] };
                 const buku = XLSX.utils.book_new();
                 XLSX.utils.book_append_sheet(buku, sheet, "Master Rekap Absensi");
