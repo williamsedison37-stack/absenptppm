@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Panel Operator Absensi PT. Palma Pertiwi Makmur</title>
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#2563eb">
+    <link rel="apple-touch-icon" href="logo.png">
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
@@ -19,14 +22,14 @@
             <img src="logo.png" alt="Logo PT PPM" class="w-12 h-12 object-contain bg-white rounded p-1 shadow" onerror="this.style.display='none'">
             <div class="text-left">
                 <h1 class="text-base font-bold leading-tight">PT. Palma Pertiwi Makmur</h1>
-                <p class="text-[11px] text-blue-100">Sistem Absensi Barcode Publik (IndexedDB)</p>
+                <p class="text-[11px] text-blue-100">Sistem Absensi QR Karyawan</p>
             </div>
         </header>
 
         <!-- Konten Utama -->
         <main class="p-4 flex-1">
             <div class="bg-blue-50 border border-blue-200 rounded-lg p-3 text-center mb-3">
-                <p class="text-xs text-blue-800">Waktu Server Lokal:</p>
+                <p class="text-xs text-blue-800">Waktu Perangkat:</p>
                 <div id="live-clock" class="text-lg font-bold text-blue-900">00:00:00</div>
             </div>
 
@@ -271,27 +274,7 @@
         dbRequest.onblocked = () => alert("Tutup tab lain yang membuka aplikasi ini, lalu muat ulang.");
 
         function inisialisasiDataAwal() {
-            const transaction = db.transaction(["karyawan"], "readonly");
-            const store = transaction.objectStore("karyawan");
-            const countRequest = store.count();
-
-            countRequest.onsuccess = function() {
-                if (countRequest.result === 0) {
-                    const transWrite = db.transaction(["karyawan"], "readwrite");
-                    const storeWrite = transWrite.objectStore("karyawan");
-                    storeWrite.add({ 
-                        nik: "9171031702930002", 
-                        id_karyawan: "26TKS017", 
-                        nama: "Fernando Williams Edison Sanggenafa, ST.", 
-                        foto: "" 
-                    });
-                    transWrite.oncomplete = function() {
-                        muatDaftarKaryawan();
-                    };
-                } else {
-                    muatDaftarKaryawan();
-                }
-            };
+            muatDaftarKaryawan();
             muatRiwayat();
         }
 
@@ -345,11 +328,13 @@
             if (inputPass === null) return;
 
             if (await passwordBenar(inputPass)) {
-                gantiTab(tab);
+                // Menu baru terbuka setelah password awal diganti
                 if (!localStorage.getItem('OPERATOR_PASS_HASH')) {
-                    alert("Password awal mudah ditebak. Silakan ganti sekarang.");
+                    alert("Password awal mudah ditebak. Ganti dulu untuk membuka menu ini.");
                     await gantiPassword();
+                    if (!localStorage.getItem('OPERATOR_PASS_HASH')) return;
                 }
+                gantiTab(tab);
             } else {
                 alert("❌ Password salah! Anda tidak memiliki hak akses ke menu operator.");
             }
