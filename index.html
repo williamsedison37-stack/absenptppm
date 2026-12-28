@@ -211,7 +211,7 @@
         // --- SISTEM INDEXEDDB UNTUK PULUHAN RIBU DATA ---
         let db;
         const dbName = "PalmaPertiwiDB";
-        const dbVersion = 2;
+        const dbVersion = 3; // dinaikkan agar tabel yang hilang dibuat ulang
 
         const dbRequest = indexedDB.open(dbName, dbVersion);
 
@@ -270,6 +270,12 @@
                 }
             }
         };
+
+        // Pastikan indeks tanggal ada pada tabel absensi yang sudah terlanjur dibuat
+        dbRequest.addEventListener("upgradeneeded", event => {
+            const store = event.target.transaction.objectStore("absensi");
+            if (!store.indexNames.contains("tanggal")) store.createIndex("tanggal", "tanggal", { unique: false });
+        });
 
         dbRequest.onblocked = () => alert("Tutup tab lain yang membuka aplikasi ini, lalu muat ulang.");
 
@@ -514,7 +520,7 @@
 
             resultDiv.innerText = "⏳ QR terbaca, sedang diproses...";
             const gagal = sebab => {
-                resultDiv.innerHTML = `<span class="text-red-600">❌ Absen gagal disimpan: ${aman(sebab)}. Tutup aplikasi, buka lagi, lalu scan ulang.</span>`;
+                resultDiv.innerHTML = `<span class="text-red-600">❌ Absen gagal disimpan: ${aman(sebab)} Tutup aplikasi, buka lagi, lalu scan ulang.</span>`;
                 lastScanId = "";
             };
 
