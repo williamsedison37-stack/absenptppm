@@ -893,7 +893,7 @@
                 body: JSON.stringify({ kunci: localStorage.getItem('SYNC_KUNCI'), ...isi })
             });
             const hasil = await res.json();
-            if (!hasil.ok) throw new Error(hasil.pesan || "Ditolak server");
+            if (!hasil.ok) throw new Error(hasil.pesan || "URL Web App ini tidak menjalankan Code.gs absensi terbaru. Periksa URL atau deploy versi baru");
             return hasil;
         }
 
