@@ -1,5 +1,5 @@
 // Membuat aplikasi bisa dibuka tanpa internet. Unggah satu folder dengan index.html.
-const CACHE = 'absensi-ppm-v2';
+const CACHE = 'absensi-ppm-v3';
 const BERKAS = ['./', './index.html'];
 const LIBRARY = [
   'https://cdn.tailwindcss.com/',
@@ -13,7 +13,7 @@ self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(async c => {
     await c.addAll(BERKAS);
     await Promise.all(LIBRARY.map(async u => c.put(u, await fetch(u, { mode: 'no-cors' }))));
-    await Promise.all(['./logo.png', './manifest.json'].map(u => c.add(u).catch(() => {})));
+    await Promise.all(['./logo.png', './manifest.json', './icon-192.png', './icon-512.png'].map(u => c.add(u).catch(() => {})));
   }).then(() => self.skipWaiting()));
 });
 
