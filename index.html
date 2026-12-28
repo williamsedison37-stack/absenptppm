@@ -176,6 +176,16 @@
                 </div>
 
                 <div class="bg-white p-3 rounded border">
+                    <h2 class="font-bold text-gray-700 mb-1 text-sm">Sinkron ke Google Sheets</h2>
+                    <p class="text-xs text-gray-500 mb-2">Data dikirim otomatis saat ada internet.</p>
+                    <input type="url" id="sync-url" placeholder="URL Web App (https://script.google.com/.../exec)" class="w-full p-1.5 text-xs border rounded mb-2">
+                    <input type="password" id="sync-kunci" placeholder="Kunci rahasia (sama dengan di Apps Script)" class="w-full p-1.5 text-xs border rounded mb-2">
+                    <button onclick="simpanSinkron()" class="w-full bg-blue-600 text-white py-2 rounded text-xs font-semibold mb-2">Simpan & Kirim Sekarang</button>
+                    <button onclick="ambilKaryawan()" class="w-full bg-gray-200 text-gray-700 py-2 rounded text-xs font-semibold mb-2">Ambil Data Karyawan dari Sheets</button>
+                    <p id="sync-status" class="text-xs text-gray-600"></p>
+                </div>
+
+                <div class="bg-white p-3 rounded border">
                     <button onclick="gantiPassword()" class="w-full bg-gray-700 text-white py-2 rounded text-xs font-semibold">🔑 Ganti Password Operator</button>
                 </div>
             </div>
@@ -379,7 +389,12 @@
 
             if (tab === 'karyawan') muatDaftarKaryawan();
             if (tab === 'absen') muatRiwayat();
-            if (tab === 'device') tampilkanInfoBackup();
+            if (tab === 'device') {
+                tampilkanInfoBackup();
+                document.getElementById('sync-url').value = localStorage.getItem('SYNC_URL') || '';
+                document.getElementById('sync-kunci').value = localStorage.getItem('SYNC_KUNCI') || '';
+                statusSinkron(localStorage.getItem('SYNC_TERAKHIR') ? "Terakhir terkirim: " + localStorage.getItem('SYNC_TERAKHIR') : "Belum pernah terkirim.");
+            }
         }
 
         function evaluasiAbsensi(jamStr) {
@@ -425,7 +440,7 @@
             const storeRiwayat = transaction.objectStore("absensi");
             let pesan = `<span class="text-red-600">❌ Kartu tidak dikenali!</span>`;
 
-            transaction.oncomplete = () => { resultDiv.innerHTML = pesan; muatRiwayat(); };
+            transaction.oncomplete = () => { resultDiv.innerHTML = pesan; muatRiwayat(); sinkronkan(); };
             transaction.onerror = () => { resultDiv.innerHTML = `<span class="text-red-600">❌ Gagal menyimpan, silakan scan ulang.</span>`; lastScanId = ""; };
 
             transaction.objectStore("karyawan").index("nik").getAll(nikScan || "").onsuccess = function(e) {
@@ -542,6 +557,7 @@
                 store.get(idKey).onsuccess = function(e) {
                     karyawan = e.target.result;
                     karyawan.foto = foto;
+                    delete karyawan.terkirim;
                     store.put(karyawan);
                 };
                 transaction.oncomplete = function() {
@@ -728,6 +744,120 @@
             muatRiwayat();
         }
 
+        // --- MODE TANPA INTERNET ---
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('sw.js').catch(err => console.warn("Mode offline tidak aktif:", err));
+        }
+        if (navigator.storage && navigator.storage.persist) navigator.storage.persist();
+
+        // --- SINKRON GOOGLE SHEETS ---
+        const kunciAbsen = r => [r.tanggal, r.nik, r.jenis].join('|');
+        const antreanHapus = () => JSON.parse(localStorage.getItem('SYNC_HAPUS') || '[]');
+        let sedangSinkron = false;
+
+        function statusSinkron(teks) {
+            document.getElementById('sync-status').innerText = teks;
+        }
+
+        function ambilSemua(namaStore) {
+            return new Promise((ok, gagal) => {
+                const req = db.transaction([namaStore], "readonly").objectStore(namaStore).getAll();
+                req.onsuccess = () => ok(req.result);
+                req.onerror = () => gagal(req.error);
+            });
+        }
+
+        async function panggilServer(isi) {
+            // text/plain agar Apps Script menerima tanpa preflight CORS
+            const res = await fetch(localStorage.getItem('SYNC_URL'), {
+                method: 'POST',
+                headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+                body: JSON.stringify({ kunci: localStorage.getItem('SYNC_KUNCI'), ...isi })
+            });
+            const hasil = await res.json();
+            if (!hasil.ok) throw new Error(hasil.pesan || "Ditolak server");
+            return hasil;
+        }
+
+        function tandaiTerkirim(namaStore, kunci, dikirim) {
+            return new Promise(ok => {
+                const trx = db.transaction([namaStore], "readwrite");
+                const store = trx.objectStore(namaStore);
+                dikirim.forEach(lama => {
+                    store.get(lama[kunci]).onsuccess = e => {
+                        const baru = e.target.result;
+                        // jangan tandai jika datanya berubah atau sudah dihapus selama pengiriman
+                        if (baru && JSON.stringify(baru) === JSON.stringify(lama)) store.put({ ...baru, terkirim: true });
+                    };
+                });
+                trx.oncomplete = ok;
+            });
+        }
+
+        async function sinkronkan() {
+            if (!db || sedangSinkron || !navigator.onLine || !localStorage.getItem('SYNC_URL')) return;
+            sedangSinkron = true;
+            try {
+                while (true) {
+                    const hapus = antreanHapus();
+                    const absen = (await ambilSemua("absensi")).filter(r => !r.terkirim).slice(0, 500);
+                    const karyawan = (await ambilSemua("karyawan")).filter(k => !k.terkirim).slice(0, 50);
+                    if (!hapus.length && !absen.length && !karyawan.length) break;
+
+                    await panggilServer({
+                        aksi: 'kirim',
+                        hapus,
+                        absen,
+                        karyawan: karyawan.map(k => ({ ...k, foto: (k.foto || '').length < 49000 ? k.foto : '' }))
+                    });
+                    localStorage.setItem('SYNC_HAPUS', JSON.stringify(antreanHapus().filter(x => !hapus.includes(x))));
+                    await tandaiTerkirim("absensi", "no", absen);
+                    await tandaiTerkirim("karyawan", "id", karyawan);
+                }
+                const waktu = new Date().toLocaleString('id-ID');
+                localStorage.setItem('SYNC_TERAKHIR', waktu);
+                statusSinkron("✅ Terakhir terkirim: " + waktu);
+            } catch (err) {
+                statusSinkron("❌ Gagal mengirim: " + err.message + ". Akan dicoba lagi.");
+            } finally {
+                sedangSinkron = false;
+            }
+        }
+
+        function simpanSinkron() {
+            const url = document.getElementById('sync-url').value.trim();
+            const kunci = document.getElementById('sync-kunci').value;
+            if (!url.startsWith('https://script.google.com/') || !kunci) return alert("Isi URL Web App dan kunci rahasia.");
+            localStorage.setItem('SYNC_URL', url);
+            localStorage.setItem('SYNC_KUNCI', kunci);
+            statusSinkron("Mengirim...");
+            sinkronkan();
+        }
+
+        async function ambilKaryawan() {
+            if (!localStorage.getItem('SYNC_URL')) return alert("Simpan URL dan kunci dulu.");
+            try {
+                const { karyawan } = await panggilServer({ aksi: 'ambil' });
+                const ada = await ambilSemua("karyawan");
+                const nik = new Set(ada.map(k => k.nik));
+                const idk = new Set(ada.map(k => k.id_karyawan));
+                const trx = db.transaction(["karyawan"], "readwrite");
+                let n = 0;
+                karyawan.forEach(k => {
+                    if (!k.nik || !k.id_karyawan || nik.has(k.nik) || idk.has(k.id_karyawan)) return;
+                    nik.add(k.nik); idk.add(k.id_karyawan);
+                    trx.objectStore("karyawan").add({ nik: k.nik, id_karyawan: k.id_karyawan, nama: k.nama, foto: fotoAman(k.foto), terkirim: true });
+                    n++;
+                });
+                trx.oncomplete = () => { alert(`✅ ${n} karyawan ditambahkan.`); muatDaftarKaryawan(); };
+            } catch (err) {
+                alert("❌ Gagal mengambil data: " + err.message);
+            }
+        }
+
+        window.addEventListener('online', sinkronkan);
+        setInterval(sinkronkan, 60000);
+
         // --- KOREKSI ABSENSI ---
         function tambahAbsenManual() {
             const idInput = document.getElementById('manual-id').value.trim().toLowerCase();
@@ -757,14 +887,23 @@
                     pesan = `✅ Catatan ${jenis} untuk ${k.nama} disimpan.`;
                 };
             };
-            trx.oncomplete = () => { alert(pesan); muatRiwayat(); };
+            trx.oncomplete = () => { alert(pesan); muatRiwayat(); sinkronkan(); };
         }
 
         function hapusAbsen(no) {
             if (!confirm("Hapus catatan absensi ini? Tidak bisa dibatalkan.")) return;
             const trx = db.transaction(["absensi"], "readwrite");
-            trx.objectStore("absensi").delete(no);
-            trx.oncomplete = muatRiwayat;
+            const store = trx.objectStore("absensi");
+            let kunci;
+            store.get(no).onsuccess = e => {
+                if (e.target.result) kunci = kunciAbsen(e.target.result);
+                store.delete(no);
+            };
+            trx.oncomplete = () => {
+                if (kunci) localStorage.setItem('SYNC_HAPUS', JSON.stringify([...antreanHapus(), kunci]));
+                muatRiwayat();
+                sinkronkan();
+            };
         }
 
         // --- MASTER LAPORAN REKAP HARIAN OTOMATIS UNTUK BENDAHARA ---
@@ -854,7 +993,7 @@
                 sk.getAll().onsuccess = function(e) {
                     const nik = new Set(e.target.result.map(k => k.nik));
                     const idk = new Set(e.target.result.map(k => k.id_karyawan));
-                    data.karyawan.forEach(({ id, ...k }) => {
+                    data.karyawan.forEach(({ id, terkirim, ...k }) => {
                         if (nik.has(k.nik) || idk.has(k.id_karyawan)) return;
                         nik.add(k.nik); idk.add(k.id_karyawan);
                         k.foto = fotoAman(k.foto);
@@ -864,7 +1003,7 @@
                 sr.getAll().onsuccess = function(e) {
                     const kunci = r => [r.tanggal, r.nik, r.jenis].join('|');
                     const ada = new Set(e.target.result.map(kunci));
-                    data.riwayat.forEach(({ no, ...r }) => {
+                    data.riwayat.forEach(({ no, terkirim, ...r }) => {
                         if (ada.has(kunci(r))) return;
                         ada.add(kunci(r));
                         sr.add(r); nr++;
