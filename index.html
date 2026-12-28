@@ -346,6 +346,10 @@
 
             if (await passwordBenar(inputPass)) {
                 gantiTab(tab);
+                if (!localStorage.getItem('OPERATOR_PASS_HASH')) {
+                    alert("Password awal mudah ditebak. Silakan ganti sekarang.");
+                    await gantiPassword();
+                }
             } else {
                 alert("❌ Password salah! Anda tidak memiliki hak akses ke menu operator.");
             }
@@ -433,11 +437,83 @@
             }
         }
 
+        // --- FOTO BUKTI SAAT ABSEN ---
+        let sibukFoto = false;
+
+        async function ambilFotoBukti(nama) {
+            const layar = document.createElement('div');
+            layar.className = "fixed inset-0 z-50 flex flex-col items-center justify-center p-4 text-white text-center";
+            layar.style.background = "rgba(0,0,0,.92)";
+            const judul = document.createElement('p');
+            const video = document.createElement('video');
+            video.muted = true;
+            video.playsInline = true;
+            video.style.cssText = "width:280px;max-width:100%;margin:12px 0;border-radius:8px";
+            const hitung = document.createElement('p');
+            hitung.style.fontSize = "40px";
+            layar.append(judul, video, hitung);
+            document.body.appendChild(layar);
+            judul.innerText = nama + ", lihat ke kamera";
+
+            let aliran;
+            try {
+                aliran = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user" } });
+                video.srcObject = aliran;
+                await video.play();
+                for (let i = 3; i > 0; i--) {
+                    hitung.innerText = i;
+                    await new Promise(ok => setTimeout(ok, 1000));
+                }
+                if (!video.videoWidth) return "";
+                const canvas = document.createElement('canvas');
+                canvas.width = 240;
+                canvas.height = Math.round(240 * video.videoHeight / video.videoWidth);
+                canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
+                return canvas.toDataURL('image/jpeg', 0.6);
+            } catch (err) {
+                console.warn("Foto bukti gagal:", err);
+                return "";
+            } finally {
+                if (aliran) aliran.getTracks().forEach(t => t.stop());
+                layar.remove();
+            }
+        }
+
+        async function lengkapiFoto(no, nama, pesan) {
+            sibukFoto = true;
+            const resultDiv = document.getElementById('scan-result');
+            try {
+                if (html5QrCode) await html5QrCode.stop().catch(() => {});
+                const foto = await ambilFotoBukti(nama);
+                await new Promise(ok => {
+                    const trx = db.transaction(["absensi"], "readwrite");
+                    const store = trx.objectStore("absensi");
+                    store.get(no).onsuccess = e => {
+                        const r = e.target.result;
+                        if (!r) return;
+                        delete r.menungguFoto;
+                        if (foto) r.fotoScan = foto;
+                        else r.status += " - TANPA FOTO";
+                        store.put(r);
+                    };
+                    trx.oncomplete = ok;
+                });
+                if (!foto) pesan += `<br><span class="text-red-600 text-xs">Foto wajah gagal diambil. Lapor operator.</span>`;
+                if (html5QrCode) await mulaiKamera();
+            } finally {
+                resultDiv.innerHTML = pesan;
+                lastScanTime = Date.now();
+                sibukFoto = false;
+                muatRiwayat();
+                sinkronkan();
+            }
+        }
+
         let lastScanTime = 0;
         let lastScanId = "";
 
         function onScanSuccess(decodedText) {
-            if (!localStorage.getItem('OFFICIAL_DEVICE_TOKEN')) return;
+            if (sibukFoto || !localStorage.getItem('OFFICIAL_DEVICE_TOKEN')) return;
 
             // Jeda 5 detik untuk kode yang sama agar pesan tidak tertimpa
             const currentTime = Date.now();
@@ -456,7 +532,11 @@
             const storeRiwayat = transaction.objectStore("absensi");
             let pesan = `<span class="text-red-600">❌ Kartu tidak dikenali!</span>`;
 
-            transaction.oncomplete = () => { resultDiv.innerHTML = pesan; muatRiwayat(); sinkronkan(); };
+            let noBaru = null, namaBaru = "";
+            transaction.oncomplete = () => {
+                if (noBaru !== null) return lengkapiFoto(noBaru, namaBaru, pesan);
+                resultDiv.innerHTML = pesan;
+            };
             transaction.onerror = () => { resultDiv.innerHTML = `<span class="text-red-600">❌ Gagal menyimpan, silakan scan ulang.</span>`; lastScanId = ""; };
 
             transaction.objectStore("karyawan").index("nik").getAll(nikScan || "").onsuccess = function(e) {
@@ -485,7 +565,10 @@
                         return;
                     }
 
-                    storeRiwayat.add({
+                    namaBaru = karyawan.nama;
+                    const tambah = storeRiwayat.add({
+                        ts: now.getTime(),
+                        menungguFoto: true,
                         nama: karyawan.nama,
                         id: karyawan.id_karyawan,
                         nik: karyawan.nik,
@@ -495,6 +578,7 @@
                         status: hasil.status,
                         tglLokal: true
                     });
+                    tambah.onsuccess = () => { noBaru = tambah.result; };
                     pesan = `${gambar}<span class="text-green-600 font-bold">✅ Berhasil Absen: ${aman(karyawan.nama)}</span><br><span class="text-xs text-gray-500">${hasil.jenis} - ${hasil.status} (${jamString})</span>`;
                 };
             };
@@ -504,7 +588,7 @@
             if (!html5QrCode) {
                 html5QrCode = new Html5Qrcode("reader");
             }
-            html5QrCode.start(
+            return html5QrCode.start(
                 { facingMode: "environment" },
                 { fps: 10, qrbox: 200 },
                 onScanSuccess
@@ -753,6 +837,7 @@
                 let html = "";
                 paginatedData.forEach(r => {
                     html += `<div class="p-2 bg-gray-50 border rounded mb-1">
+                        ${fotoAman(r.fotoScan) ? `<img src="${fotoAman(r.fotoScan)}" alt="Foto absen" class="float-right w-12 rounded border">` : ""}
                         <b>${aman(r.nama)}</b> (${aman(r.id)})<br>
                         <span class="text-blue-600">${aman(r.jenis)}</span> | Status: <span class="font-semibold">${aman(r.status)}</span><br>
                         <span class="text-gray-400 text-[10px]">${aman(r.tanggal)} ${aman(r.jam)} | NIK: ${aman(r.nik)}</span>
@@ -803,7 +888,8 @@
             return hasil;
         }
 
-        function tandaiTerkirim(namaStore, kunci, dikirim) {
+        // hapusFoto hanya jika server memastikan foto sudah disimpan
+        function tandaiTerkirim(namaStore, kunci, dikirim, hapusFoto) {
             return new Promise(ok => {
                 const trx = db.transaction([namaStore], "readwrite");
                 const store = trx.objectStore(namaStore);
@@ -811,7 +897,10 @@
                     store.get(lama[kunci]).onsuccess = e => {
                         const baru = e.target.result;
                         // jangan tandai jika datanya berubah atau sudah dihapus selama pengiriman
-                        if (baru && JSON.stringify(baru) === JSON.stringify(lama)) store.put({ ...baru, terkirim: true });
+                        if (baru && JSON.stringify(baru) === JSON.stringify(lama)) {
+                            if (hapusFoto) delete baru.fotoScan;
+                            store.put({ ...baru, terkirim: true });
+                        }
                     };
                 });
                 trx.oncomplete = ok;
@@ -824,18 +913,18 @@
             try {
                 while (true) {
                     const hapus = antreanHapus();
-                    const absen = (await ambilSemua("absensi")).filter(r => !r.terkirim).slice(0, 500);
+                    const absen = (await ambilSemua("absensi")).filter(r => !r.terkirim && !(r.menungguFoto && Date.now() - r.ts < 60000)).slice(0, 40);
                     const karyawan = (await ambilSemua("karyawan")).filter(k => !k.terkirim).slice(0, 50);
                     if (!hapus.length && !absen.length && !karyawan.length) break;
 
-                    await panggilServer({
+                    const balasan = await panggilServer({
                         aksi: 'kirim',
                         hapus,
                         absen,
                         karyawan: karyawan.map(k => ({ ...k, foto: (k.foto || '').length < 49000 ? k.foto : '' }))
                     });
                     localStorage.setItem('SYNC_HAPUS', JSON.stringify(antreanHapus().filter(x => !hapus.includes(x))));
-                    await tandaiTerkirim("absensi", "no", absen);
+                    await tandaiTerkirim("absensi", "no", absen, balasan.log);
                     await tandaiTerkirim("karyawan", "id", karyawan);
                 }
                 const waktu = new Date().toLocaleString('id-ID');
@@ -904,7 +993,7 @@
                     }
                     const hasil = evaluasiAbsensi(jam, jenis === "Kembali Istirahat");
                     store.add({
-                        nama: k.nama, id: k.id_karyawan, nik: k.nik, tanggal, jam: jam + ":00", jenis,
+                        ts: Date.now(), nama: k.nama, id: k.id_karyawan, nik: k.nik, tanggal, jam: jam + ":00", jenis,
                         status: hasil.jenis === jenis ? hasil.status + " - Manual" : "Manual",
                         tglLokal: true
                     });
